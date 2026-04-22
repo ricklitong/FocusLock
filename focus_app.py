@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-FocusLock v1.1.0 — 多显示器专注程序
-功能：托盘常驻、可自定义全局热键、番茄钟倒计时、目标输入、黑屏深浅调节、动态显示器选择。
+FocusLock v1.2.0 — 多显示器专注程序
+功能：可自定义全局热键、番茄钟倒计时、目标输入、黑屏深浅调节、动态显示器选择。
 技术栈：Python 标准库 + tkinter + ctypes + Pillow
 环境要求：Windows + Python 3.x
 """
@@ -19,7 +19,7 @@ from tkinter import messagebox
 from PIL import Image, ImageTk
 
 
-VERSION = "v1.1.0"
+VERSION = "v1.2.0"
 APP_NAME = f"FocusLock {VERSION}"
 BASE_DIR = Path(__file__).resolve().parent
 ICON_PATH = BASE_DIR / "assets" / "icon.png"
@@ -562,9 +562,11 @@ class FocusLockApp:
     def __init__(self, root: tk.Tk):
         self.root = root
         self.root.title(APP_NAME)
-        self.root.geometry("620x780")
+        self.root.geometry("620x700")
         self.root.configure(bg=BG_DARK)
-        self.root.resizable(False, False)
+        # 允许调整大小和最大化
+        self.root.resizable(True, True)
+        self.root.minsize(500, 600)
 
         self.focus_mode = False
         self.overlays: list[tk.Toplevel] = []
@@ -608,6 +610,9 @@ class FocusLockApp:
 
         self.timer_chips: list[ToggleChip] = []
 
+        # 设置折叠面板状态
+        self.settings_expanded = tk.BooleanVar(value=False)
+
         self._install_window_proc()
         self._load_icons()
         self._build_ui()
@@ -619,7 +624,8 @@ class FocusLockApp:
         self._update_alpha_label()
         self._apply_hotkey(self.hotkey_config, show_error=True)
         self._poll_hotkey()
-        self.root.protocol("WM_DELETE_WINDOW", self.hide_to_tray)
+        # 关闭直接退出程序
+        self.root.protocol("WM_DELETE_WINDOW", self._quit_app)
         self.refresh_ui()
 
     # ========== 初始化 ==========
@@ -671,6 +677,125 @@ class FocusLockApp:
         container = tk.Frame(self.root, bg=BG_DARK)
         container.pack(fill="both", expand=True, padx=20, pady=18)
 
+        # 顶部折叠设置面板
+        settings_header = tk.Frame(container, bg=BG_DARK)
+        settings_header.pack(fill="x", pady=(0, 8))
+        
+        self.settings_toggle_btn = AccentButton(
+            settings_header,
+            text="⚙ 设置 ▼",
+            command=self._toggle_settings,
+            width=100,
+            height=32,
+            radius=8,
+            fill=BG_INPUT,
+            hover_fill="#232a34",
+            text_color=FG_MID,
+            outline=BORDER_NORMAL,
+        )
+        self.settings_toggle_btn.pack(side="left")
+
+        # 设置面板（可折叠）
+        self.settings_frame = tk.Frame(container, bg=BG_DARK)
+        # 初始不展开，由 _toggle_settings 控制
+        
+        settings_card = self._make_card(self.settings_frame)
+        settings_card.pack(fill="x", pady=(0, 12))
+        
+        # 热键设置
+        hotkey_row = tk.Frame(settings_card, bg=BG_CARD)
+        hotkey_row.pack(fill="x", padx=16, pady=(14, 8))
+        tk.Label(
+            hotkey_row,
+            text="全局热键",
+            bg=BG_CARD,
+            fg=FG_LIGHT,
+            font=("Microsoft YaHei UI", 11, "bold"),
+        ).pack(side="left")
+        tk.Label(
+            hotkey_row,
+            textvariable=self.hotkey_display_var,
+            bg=BG_CARD,
+            fg=ACCENT,
+            font=("Consolas", 14, "bold"),
+        ).pack(side="left", padx=(12, 0))
+        
+        hotkey_btn_frame = tk.Frame(settings_card, bg=BG_CARD)
+        hotkey_btn_frame.pack(fill="x", padx=16, pady=(0, 8))
+        tk.Label(
+            hotkey_btn_frame,
+            text="点击按钮后按下新的组合键（支持 Ctrl / Alt / Shift / Win）",
+            bg=BG_CARD,
+            fg=FG_DIM,
+            font=("Microsoft YaHei UI", 9),
+        ).pack(anchor="w")
+        self.hotkey_button = AccentButton(
+            hotkey_btn_frame,
+            text="点击设置热键",
+            command=self.toggle_hotkey_capture,
+            width=140,
+            height=36,
+            radius=10,
+        )
+        self.hotkey_button.pack(anchor="w", pady=(8, 0))
+
+        # 专注参数设置
+        params_frame = tk.Frame(settings_card, bg=BG_CARD)
+        params_frame.pack(fill="x", padx=16, pady=(8, 14))
+        
+        # 番茄钟时长
+        tk.Label(
+            params_frame,
+            text="番茄钟时长",
+            bg=BG_CARD,
+            fg=FG_DIM,
+            font=("Microsoft YaHei UI", 9),
+        ).pack(anchor="w", pady=(0, 6))
+        chips = tk.Frame(params_frame, bg=BG_CARD)
+        chips.pack(anchor="w")
+        for minutes, label in ((1, "1 分钟"), (15, "15 分钟"), (30, "30 分钟")):
+            chip = ToggleChip(chips, label, minutes, self.timer_minutes, self.refresh_ui)
+            chip.pack(side="left", padx=(0, 8))
+            self.timer_chips.append(chip)
+
+        # 黑屏深浅
+        tk.Label(
+            params_frame,
+            text="黑屏深浅",
+            bg=BG_CARD,
+            fg=FG_DIM,
+            font=("Microsoft YaHei UI", 9),
+        ).pack(anchor="w", pady=(12, 6))
+        slider_row = tk.Frame(params_frame, bg=BG_CARD)
+        slider_row.pack(fill="x")
+        self.alpha_scale = tk.Scale(
+            slider_row,
+            from_=0.30,
+            to=0.95,
+            resolution=0.01,
+            orient="horizontal",
+            length=280,
+            showvalue=False,
+            troughcolor=BG_INPUT,
+            bg=BG_CARD,
+            fg=FG_LIGHT,
+            highlightthickness=0,
+            activebackground=ACCENT,
+            variable=self.alpha,
+            bd=0,
+            command=lambda _v: self._update_alpha_label(),
+        )
+        self.alpha_scale.pack(side="left")
+        tk.Label(
+            slider_row,
+            textvariable=self.alpha_percent_var,
+            bg=BG_CARD,
+            fg=FG_LIGHT,
+            font=("Microsoft YaHei UI", 10, "bold"),
+            width=5,
+        ).pack(side="left", padx=(10, 0))
+
+        # 主内容区域
         header = self._make_card(container)
         header.pack(fill="x", pady=(0, 14))
 
@@ -817,111 +942,6 @@ class FocusLockApp:
         )
         self.goal_entry.pack(fill="x", padx=16, pady=(10, 16), ipady=8)
 
-        control_row = tk.Frame(container, bg=BG_DARK)
-        control_row.pack(fill="x", pady=(0, 12))
-
-        session_card = self._make_card(control_row)
-        session_card.pack(side="left", fill="both", expand=True, padx=(0, 6))
-        tk.Label(
-            session_card,
-            text="专注参数",
-            bg=BG_CARD,
-            fg=FG_LIGHT,
-            font=("Microsoft YaHei UI", 12, "bold"),
-        ).pack(anchor="w", padx=16, pady=(14, 8))
-
-        tk.Label(
-            session_card,
-            text="番茄钟时长",
-            bg=BG_CARD,
-            fg=FG_DIM,
-            font=("Microsoft YaHei UI", 9),
-        ).pack(anchor="w", padx=16)
-        chips = tk.Frame(session_card, bg=BG_CARD)
-        chips.pack(anchor="w", padx=16, pady=(8, 12))
-        for minutes, label in ((1, "1 分钟"), (15, "15 分钟"), (30, "30 分钟")):
-            chip = ToggleChip(chips, label, minutes, self.timer_minutes, self.refresh_ui)
-            chip.pack(side="left", padx=(0, 8))
-            self.timer_chips.append(chip)
-
-        tk.Label(
-            session_card,
-            text="黑屏深浅",
-            bg=BG_CARD,
-            fg=FG_DIM,
-            font=("Microsoft YaHei UI", 9),
-        ).pack(anchor="w", padx=16)
-        slider_row = tk.Frame(session_card, bg=BG_CARD)
-        slider_row.pack(fill="x", padx=16, pady=(6, 16))
-        self.alpha_scale = tk.Scale(
-            slider_row,
-            from_=0.30,
-            to=0.95,
-            resolution=0.01,
-            orient="horizontal",
-            length=220,
-            showvalue=False,
-            troughcolor=BG_INPUT,
-            bg=BG_CARD,
-            fg=FG_LIGHT,
-            highlightthickness=0,
-            activebackground=ACCENT,
-            variable=self.alpha,
-            bd=0,
-            command=lambda _v: self._update_alpha_label(),
-        )
-        self.alpha_scale.pack(side="left")
-        tk.Label(
-            slider_row,
-            textvariable=self.alpha_percent_var,
-            bg=BG_CARD,
-            fg=FG_LIGHT,
-            font=("Microsoft YaHei UI", 10, "bold"),
-            width=5,
-        ).pack(side="left", padx=(10, 0))
-
-        hotkey_card = self._make_card(control_row)
-        hotkey_card.pack(side="left", fill="both", expand=True, padx=(6, 0))
-        tk.Label(
-            hotkey_card,
-            text="Hotkey",
-            bg=BG_CARD,
-            fg=FG_LIGHT,
-            font=("Microsoft YaHei UI", 12, "bold"),
-        ).pack(anchor="w", padx=16, pady=(14, 8))
-        tk.Label(
-            hotkey_card,
-            text="点击按钮后按下新的全局快捷键。支持 Ctrl / Alt / Shift / Win。",
-            wraplength=240,
-            justify="left",
-            bg=BG_CARD,
-            fg=FG_DIM,
-            font=("Microsoft YaHei UI", 9),
-        ).pack(anchor="w", padx=16)
-        tk.Label(
-            hotkey_card,
-            text="当前热键",
-            bg=BG_CARD,
-            fg=FG_DIM,
-            font=("Microsoft YaHei UI", 9),
-        ).pack(anchor="w", padx=16, pady=(12, 0))
-        tk.Label(
-            hotkey_card,
-            textvariable=self.hotkey_display_var,
-            bg=BG_CARD,
-            fg=ACCENT,
-            font=("Consolas", 16, "bold"),
-        ).pack(anchor="w", padx=16, pady=(4, 12))
-        self.hotkey_button = AccentButton(
-            hotkey_card,
-            text="点击设置热键",
-            command=self.toggle_hotkey_capture,
-            width=150,
-            height=40,
-            radius=12,
-        )
-        self.hotkey_button.pack(anchor="w", padx=16, pady=(0, 14))
-
         status_card = self._make_card(container)
         status_card.pack(fill="x", pady=(0, 12))
         tk.Label(
@@ -953,11 +973,21 @@ class FocusLockApp:
 
         tk.Label(
             container,
-            text="关闭窗口后会隐藏到系统托盘 · Esc 可退出当前专注 · 托盘图标已同步使用应用图标",
+            text="关闭窗口直接退出程序 · Esc 可退出当前专注",
             bg=BG_DARK,
             fg="#4a5260",
             font=("Microsoft YaHei UI", 8),
         ).pack(pady=(4, 0))
+
+    def _toggle_settings(self):
+        if self.settings_expanded.get():
+            self.settings_frame.pack_forget()
+            self.settings_expanded.set(False)
+            self.settings_toggle_btn.set_text("⚙ 设置 ▼")
+        else:
+            self.settings_frame.pack(fill="x", pady=(0, 12), after=self.settings_toggle_btn.master)
+            self.settings_expanded.set(True)
+            self.settings_toggle_btn.set_text("⚙ 设置 ▲")
 
     def _draw_lock_icon(self, canvas: tk.Canvas, cx: int, cy: int, scale: float = 1.0):
         arc_r = 14 * scale
@@ -1190,7 +1220,7 @@ class FocusLockApp:
             self._hotkey_triggered = True
             return 0
         if msg == WM_CLOSE:
-            self.hide_to_tray()
+            self._quit_app()
             return 0
         if msg == WM_TRAY:
             if lparam == WM_LBUTTONUP:
@@ -1344,10 +1374,6 @@ class FocusLockApp:
         icon_data = self._build_notify_icon(0)
         shell32.Shell_NotifyIconW(NIM_DELETE, ctypes.byref(icon_data))
         self.tray_icon_added = False
-
-    def hide_to_tray(self):
-        self._add_tray_icon()
-        self.root.withdraw()
 
     def show_from_tray(self):
         self.root.deiconify()
